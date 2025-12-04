@@ -1,0 +1,279 @@
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
+const ShoppingListManager = require('./shoppingList');
+const HebrewCommandProcessor = require('./hebrewCommandProcessor');
+const HebrewCommandProcessor = require('./hebrewCommandProcessor');
+            }er = require('./shoppingList');
+const HebrewCommandProcessor = require('./hebrewCommandProcessor');
+
+class WhatsAppShoppingBot {
+    constructor() {
+        this.client = new Client({
+            authStrategy: new LocalAuth(),
+            puppeteer: {
+                headless: true,
+                args: ['--no-sandbox', '--disable-setuid-sandbox']
+            }
+        });
+        
+        this.shoppingList = new ShoppingListManager();
+        this.commandProcessor = new HebrewCommandProcessor();
+        this.authorizedUsers = new Set(); // Will store authorized phone numbers
+        
+        // Bot owner - always allowed to use commands
+        this.botOwnerNumber = null; // Will be set when bot starts
+        
+        // Configuration for allowed group - only respond in this group
+        this.allowedGroupName = 'SB Shopping';
+        this.allowedGroupId = null;
+        this.isGroupRestricted = true; // Only respond in the allowed group
+        
+        this.setupEventHandlers();
+    }
+
+    setupEventHandlers() {
+        // Generate QR code for authentication
+        this.client.on('qr', (qr) => {
+            console.log('📱 סרוק את הקוד QR עם WhatsApp:');
+            qrcode.generate(qr, { small: true });
+        });
+
+        // Bot ready
+        this.client.on('ready', async () => {
+            console.log('✅ בוט רשימת הקניות מוכן לשימוש!');
+            
+            // Set bot owner number from client info
+            const clientInfo = await this.client.info;
+            this.botOwnerNumber = clientInfo.wid.user;
+            console.log(`👑 Bot owner number set to: ${this.botOwnerNumber}`);
+            
+            // Set bot owner number
+            try {
+                const info = this.client.info;
+                this.botOwnerNumber = info.wid.user;
+                console.log(`👤 בעל הבוט: ${this.botOwnerNumber}`);
+            } catch (error) {
+                console.log('⚠️ לא הצלחתי לזהות את מספר הבעלים');
+            }
+            
+            // List all groups the bot can see
+            try {
+                console.log('🔍 מחפש את כל הקבוצות...');
+                const chats = await this.client.getChats();
+                const groups = chats.filter(chat => chat.isGroup);
+                console.log(`📋 נמצאו ${groups.length} קבוצות:`);
+                groups.forEach((group, index) => {
+                    console.log(`  ${index + 1}. "${group.name}"`);
+                });
+                console.log('');
+            } catch (error) {
+                console.log('⚠️ שגיאה בטעינת קבוצות:', error);
+            }
+            
+            console.log(`📞 הבוט מתקשר רק לקבוצת: "${this.allowedGroupName}"`);
+            console.log('📞 כדי להתחיל, שלחו הודעה עם "עזרה" כדי לראות את הפקודות');
+        });
+
+        // Handle ALL incoming messages - log everything for debugging
+        this.client.on('message', async (message) => {
+            console.log(`\n🔍 ===== MESSAGE RECEIVED =====`);
+            console.log(`💬 fromMe: ${message.fromMe}`);
+            console.log(`💬 type: ${message.type}`);
+            console.log(`💬 hasMedia: ${message.hasMedia}`);
+            console.log(`💬 body: "${message.body}"`);
+            console.log(`💬 id: ${message.id._serialized}`);
+            
+            try {
+                const contact = await message.getContact();
+                const chat = await message.getChat();
+                console.log(`👤 contact name: ${contact.name || 'No name'}`);
+                console.log(`👤 contact number: ${contact.number || 'No number'}`);
+                console.log(`📋 chat isGroup: ${chat.isGroup}`);
+                console.log(`📋 chat name: "${chat.name || 'No name'}"`);
+                console.log(`🔍 =============================\n`);
+            } catch (error) {
+                console.log(`⚠️ Error getting contact/chat info: ${error.message}`);
+            }
+            
+            // Get chat info first
+            const contact = await message.getContact();
+            const chat = await message.getChat();
+            
+            // Log message details for debugging
+            console.log(`📨 Processing message from: ${contact.name} (${contact.id.user})`);
+            console.log(`📨 Message content: "${message.body}"`);
+            console.log(`📨 Chat name: "${chat.name}"`);
+            
+            // Always process messages from the bot owner
+            const isFromOwner = contact.id.user === this.botOwnerNumber;
+            console.log(`👑 Is from owner: ${isFromOwner}`);
+            
+            // Process if message is from allowed group or from owner
+            if (!isFromOwner && chat.isGroup && chat.name !== this.allowedGroupName) {
+                console.log(`🚫 קבוצה לא מורשית: "${chat.name}"`);
+                return;
+            }
+            
+            // Allow private messages from owner, otherwise only group messages
+            if (!isFromOwner && !chat.isGroup)
+            if (!chat.isGroup) {
+                console.log(`🚫 הודעה פרטית`);
+                return;
+            }
+            
+            // Skip only actual bot responses (those starting with bot emojis)
+            const isBotResponse = (message.body.startsWith('🤖') || message.body.startsWith('✅') || 
+                                   message.body.startsWith('🚫') || message.body.startsWith('📋')) &&
+                                  (message.body.includes('בוט') || message.body.includes('רשימה'));
+            
+            if (isBotResponse) {
+                console.log(`🤖 מתעלם מתגובת בוט`);
+                return;
+            }
+            
+            console.log(`✅ מעבד הודעה מקבוצת "${chat.name}" (fromMe=${message.fromMe}, מאת: ${contact.name || contact.number})`);
+            await this.handleMessage(message);
+        });
+
+        // Handle authentication
+        this.client.on('authenticated', () => {
+            console.log('🔐 אימות בוצע בהצלחה');
+        });
+
+        this.client.on('auth_failure', (msg) => {
+            console.error('❌ כשל באימות:', msg);
+        });
+
+        this.client.on('disconnected', (reason) => {
+            console.log('⚠️ חוסר חיבור:', reason);
+        });
+    }
+
+    async handleMessage(message) {
+        try {
+            console.log('📩 Processing message:', message.body);
+            
+            const command = this.commandProcessor.parseMessage(message.body);
+            console.log(`🧠 פירוש פקודה: סוג=${command.type}, פריט=${command.item || 'N/A'}, כמות=${command.quantity || 'N/A'}`);
+            let response = '';
+            
+            // If command is not recognized, check for help request
+            if (command.type === 'unknown' && message.body.includes('עזרה')) {
+                command.type = 'help';
+            }
+
+            switch (command.type) {
+                case 'add':
+                    if (command.item) {
+                        const addedItem = this.shoppingList.addItem(command.item, command.quantity);
+                        response = `✅ ${addedItem.originalName}`;
+                        if (addedItem.quantity > 1) {
+                            response += ` (${addedItem.quantity})`;
+                        }
+                        response += ' נוסף לרשימה!\\n\\n' + this.shoppingList.getFormattedList();
+                    } else {
+                        response = '❌ אנא ציין מה להוסיף לרשימה';
+                    }
+                    break;
+
+                case 'remove':
+                    if (command.item) {
+                        const removedItem = this.shoppingList.removeItem(command.item);
+                        if (removedItem) {
+                            response = `🗑️ ${removedItem.originalName} הוסר מהרשימה\\n\\n` + this.shoppingList.getFormattedList();
+                        } else {
+                            response = `❌ ${command.item} לא נמצא ברשימה`;
+                        }
+                    } else {
+                        response = '❌ אנא ציין מה להסיר מהרשימה';
+                    }
+                    break;
+
+                case 'edit':
+                    if (command.item) {
+                        const updatedItem = this.shoppingList.updateQuantity(command.item, command.quantity);
+                        if (updatedItem) {
+                            if (command.quantity <= 0) {
+                                response = `🗑️ ${command.item} הוסר מהרשימה`;
+                            } else {
+                                response = `✏️ ${updatedItem.originalName} עודכן ל-${updatedItem.quantity}`;
+                            }
+                            response += '\\n\\n' + this.shoppingList.getFormattedList();
+                        } else {
+                            response = `❌ ${command.item} לא נמצא ברשימה`;
+                        }
+                    } else {
+                        response = '❌ אנא ציין מה לעדכן';
+                    }
+                    break;
+
+                case 'show':
+                    response = this.shoppingList.getFormattedList();
+                    break;
+
+                case 'clear':
+                    this.shoppingList.clearList();
+                    response = '🗑️ רשימת הקניות נמחקה בהצלחה!';
+                    break;
+
+                case 'help':
+                    response = this.commandProcessor.getHelpMessage();
+                    break;
+
+                case 'unknown':
+                    // Don't respond to messages without valid commands
+                    console.log(`🚫 מתעלם מהודעה ללא מילת מפתח: ${message.body}`);
+                    return; // Exit without sending a response
+
+                default:
+                    response = '❌ לא הבנתי את הפקודה. שלח "עזרה" לרשימת פקודות';
+            }
+
+            // Send response
+            await message.reply(response);
+            console.log(`🤖 תגובה נשלחה: ${response.substring(0, 50)}...`);
+
+        } catch (error) {
+            console.error('❌ שגיאה בעיבוד הודעה:', error);
+            await message.reply('❌ אירעה שגיאה. נסה שוב.');
+        }
+    }
+
+    // Start the bot
+    async start() {
+        console.log('🚀 מפעיל בוט רשימת קניות...');
+        await this.client.initialize();
+    }
+
+    // Stop the bot
+    async stop() {
+        console.log('🛑 מכבה את הבוט...');
+        await this.client.destroy();
+    }
+}
+
+// Create and start bot instance
+const bot = new WhatsAppShoppingBot();
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+    console.log('\\n🛑 מקבל אות כיבוי...');
+    await bot.stop();
+    process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+    console.log('\\n🛑 מקבל אות סיום...');
+    await bot.stop();
+    process.exit(0);
+});
+
+// Start the bot
+bot.start().catch(error => {
+    console.error('❌ שגיאה בהפעלת הבוט:', error);
+    process.exit(1);
+});
+
+module.exports = WhatsAppShoppingBot;

@@ -1,0 +1,22 @@
+{
+  "name": "whatsapp-shopping-bot",
+  "version": "1.0.0",
+  "description": "Hebrew WhatsApp bot for managing shopping lists",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js",
+    "dev": "nodemon bot.js"
+  },
+  "keywords": ["whatsapp", "bot", "shopping", "hebrew"],
+  "author": "Glory",
+  "license": "MIT",
+  "dependencies": {
+    "whatsapp-web.js": "^1.23.0",
+    "qrcode-terminal": "^0.12.0",
+    "fs": "^0.0.1-security",
+    "path": "^0.12.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  }
+}
